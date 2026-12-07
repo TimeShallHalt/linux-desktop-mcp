@@ -11,8 +11,9 @@ from mcp.server.fastmcp import Context, FastMCP, Image
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import commands
+from . import commands, os_jobs
 from .desktop import Desktop
+from .os_profile import export_profile
 from .session import share_desktop, use_shared_desktop
 
 
@@ -31,7 +32,9 @@ mcp = FastMCP(
         "Use the shell and the graphical session of the local Linux user. Run desktop_status "
         "to check desktop access. Mouse coordinates are pixels in the latest screenshot. "
         "Wayland desktop tools may prompt the user to share a monitor and input. Shell commands "
-        "use the server's current working directory by default. Use sudo only for authorized administration."
+        "use the server's current working directory by default. Use sudo only for authorized administration. "
+        "To recreate this Linux system, call build_system_image. It exports a reusable profile when no "
+        "profile path is supplied. Follow background builds and installation tests with system_job_status."
     ),
     lifespan=lifespan,
     log_level="WARNING",
@@ -93,6 +96,34 @@ async def run_command(
     return await asyncio.to_thread(commands.run, command, sudo, cwd, timeout_seconds)
 
 
+@mcp.tool()
+async def export_system_profile(name: str = "custom-linux", include_paths: list[str] | None = None,
+                                exclude_packages: list[str] | None = None) -> dict:
+    """Export selected APT packages, desktop settings, and assets from this Debian, Ubuntu, or Mint system. Returns a portable archive and an editable profile directory."""
+    return await asyncio.to_thread(export_profile, name, include_paths or [], exclude_packages or [])
+
+
+@mcp.tool()
+async def build_system_image(profile_path: str | None = None, name: str = "custom-linux", base_iso: str | None = None,
+                             verify: bool = True, include_paths: list[str] | None = None,
+                             exclude_packages: list[str] | None = None) -> dict:
+    """Start a background installer ISO build from a profile archive, profile directory, or this running system. Uses amd64 Debian netinst or Mint media. Verification installs the image in a fresh VM."""
+    return await asyncio.to_thread(os_jobs.begin_build, profile_path, name, base_iso, verify,
+                                   include_paths or [], exclude_packages or [])
+
+
+@mcp.tool()
+async def verify_system_image(build_job_id: str) -> dict:
+    """Start a new fresh-VM installation test for the ISO from a completed build job."""
+    return await asyncio.to_thread(os_jobs.begin_verification, build_job_id)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+async def system_job_status(job_id: str, log_offset: Annotated[int, Field(ge=0)] | None = None) -> dict:
+    """Check an image build or verification job after reconnecting. Includes artifacts, recent logs and the next log offset."""
+    return await asyncio.to_thread(os_jobs.status, job_id, log_offset)
+
+
 async def diagnose():
     async with lifespan(mcp) as desktop:
         print(json.dumps(await desktop.status(), indent=2))
@@ -101,10 +132,15 @@ async def diagnose():
 def main():
     parser = argparse.ArgumentParser(description="Local Linux desktop and shell tools over MCP stdio")
     parser.add_argument(
-        "action", nargs="?", choices=["doctor", "share-desktop"],
-        help="check tool availability or register the current desktop for a VM host",
+        "action", nargs="?", choices=["doctor", "share-desktop", "export-profile", "build-image", "verify-image", "job-status"],
     )
+    parser.add_argument("argument", nargs="?", help="profile archive or directory for build-image, or a job ID")
     parser.add_argument("--vm", action="store_true", help="use the guest desktop registered with share-desktop")
+    parser.add_argument("--name", default="custom-linux", help="name for an exported profile")
+    parser.add_argument("--include", action="append", default=[], help="include a named system desktop file or asset")
+    parser.add_argument("--exclude-package", action="append", default=[], help="omit a package from the profile")
+    parser.add_argument("--base-iso", help="use a matching official installer ISO on this system")
+    parser.add_argument("--no-verify", action="store_true", help="build the ISO without starting an installation test")
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('linux-desktop-mcp')}")
     args = parser.parse_args()
     if sys.platform != "linux":
@@ -113,9 +149,22 @@ def main():
         if args.action == "share-desktop":
             print(f"Registered the current desktop in {share_desktop()}. Reconnect the host MCP client.")
             return
+        if args.action == "export-profile":
+            print(json.dumps(export_profile(args.name, args.include, args.exclude_package), indent=2))
+            return
+        if args.action == "build-image":
+            print(json.dumps(os_jobs.begin_build(args.argument, args.name, args.base_iso, not args.no_verify,
+                                                 args.include, args.exclude_package), indent=2))
+            return
+        if args.action in {"verify-image", "job-status"}:
+            if args.argument is None:
+                parser.error(f"{args.action} needs a job ID.")
+            operation = os_jobs.begin_verification if args.action == "verify-image" else os_jobs.status
+            print(json.dumps(operation(args.argument), indent=2))
+            return
         if args.vm:
             use_shared_desktop()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     if args.action == "doctor":
         asyncio.run(diagnose())

@@ -113,6 +113,7 @@ async def main():
         tools = await session.list_tools()
         assert {tool.name for tool in tools.tools} == {
             "desktop_status", "screenshot", "mouse", "key", "type_text", "run_command",
+            "export_system_profile", "build_system_image", "verify_system_image", "system_job_status",
         }
         await check_shell(session)
         status = await checked_call(session, "desktop_status")

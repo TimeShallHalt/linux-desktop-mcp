@@ -30,7 +30,7 @@ install_linux_desktop_mcp() {
         fi
     fi
 
-    wheel='https://github.com/TimeShallHalt/linux-desktop-mcp/releases/download/v0.2.0/linux_desktop_mcp-0.2.0-py3-none-any.whl#sha256=565e779ce348847070d027529f0c4d4723a6ae0985f28c7c4fb24b4bb008f4e3'
+    wheel='https://github.com/TimeShallHalt/linux-desktop-mcp/releases/download/v0.3.0/linux_desktop_mcp-0.3.0-py3-none-any.whl#sha256=638c2a2f24376b1496f4bce41af7aef50b2cf34e2fa94aabce7cc912481534d5'
     "$uv_bin" tool install "$wheel"
     executable=$("$uv_bin" tool dir --bin)/linux-desktop-mcp
     "$executable" --version

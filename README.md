@@ -1,6 +1,6 @@
 # Linux Desktop MCP
 
-Let an MCP client run shell commands, take screenshots, and use the keyboard and mouse on the Linux machine where the server runs. The server communicates over stdio and uses the account and session that launched it.
+Let an MCP client manage a Linux system and turn its installed packages and desktop customizations into a reusable profile or installer. The server also runs shell commands, takes screenshots, and sends keyboard and mouse input. It communicates over stdio and uses the account and session that launched it.
 
 ## Install
 
@@ -82,13 +82,64 @@ Use the guest path printed by the installer if it differs from the examples. If 
 
 ## Desktop requirements
 
-| Session | Available tools |
+| Session | Screenshot and input access |
 | --- | --- |
-| Headless Linux | `desktop_status` and `run_command` |
-| X11 | All tools on an accessible X display with XTEST enabled |
-| Wayland | All tools on a shared monitor where the compositor supports the XDG Remote Desktop and ScreenCast portals |
+| Headless Linux | Requires a graphical session |
+| X11 | An accessible X display with XTEST enabled |
+| Wayland | A shared monitor where the compositor supports the XDG Remote Desktop and ScreenCast portals |
+
+Shell commands, profile export, and image jobs also work in a headless session when their dependencies are available.
 
 Wayland desktop tools need PipeWire and GStreamer with `gst-launch-1.0`, `pipewiresrc`, `videoconvert`, and `pngenc`. On Debian and Ubuntu these come from `gstreamer1.0-tools`, `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, and `gstreamer1.0-plugins-good`. The first desktop call asks you to approve sharing a monitor and keyboard and pointer input. The compositor controls which sessions and devices it can share. See the [XDG Remote Desktop portal documentation](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).
+
+## Recreate an existing system
+
+Ask the connected agent **“Turn this Linux system into a reusable installer and verify it in a fresh VM.”** The agent can call `build_system_image` without a profile path to export the current system, build an installer, and start the installation test. It can reconnect and resume checking the job by ID.
+
+### Export a portable profile
+
+`export_system_profile` works on Debian, Ubuntu, and Linux Mint. It returns an editable directory and a `.tar.gz` archive with manually installed APT packages, selected desktop settings, and custom desktop assets. The package manifest records source versions. APT resolves compatible versions from the target release's configured repositories.
+
+The profile puts selected user desktop settings in the defaults for a new account. It selects individual system settings and assets from desktop directories and leaves user accounts, home directories, authentication files, and machine identity with the source system. Review `profile.json` and the selected assets before sharing a profile. Use `include_paths` for specific local launchers and assets, and `exclude_packages` to omit packages such as device-specific tools. Locally installed packages and Flatpaks may need separate installation media or repositories.
+
+```sh
+linux-desktop-mcp export-profile --name my-system
+```
+
+The archive includes `apply.sh`. Extract it into an empty directory and run `sudo sh apply.sh` there on a matching fresh Debian, Ubuntu, or Mint installation. The script installs the selected APT packages and restores the desktop files. It can also seed the first user's desktop settings.
+
+### Build an installer in the background
+
+The ISO builder supports `amd64` Debian netinst and Linux Mint installer media. It uses the matching distribution installer and applies the profile to the installed system. The live environment on Mint uses the stock desktop. The installer prompts for the target disk and recipient account as usual. It needs network access to retrieve packages outside the base media. [Debian installer preseeding](https://www.debian.org/releases/stable/amd64/apb.en.html)
+
+On a Debian-family build machine, install `xorriso` for image builds and the QEMU packages for VM verification.
+
+```sh
+sudo apt-get install xorriso qemu-system-x86 qemu-utils
+```
+
+The builder can download the current matching official ISO and check it against the distribution checksum. Supply `--base-iso` for an existing matching ISO or an older release. Ubuntu profiles can be applied to an existing Ubuntu installation using the portable archive.
+
+```sh
+# Capture this system, build an ISO, and verify it in a fresh VM.
+linux-desktop-mcp build-image --name my-system
+
+# Build from a saved profile and installer media.
+linux-desktop-mcp build-image /path/my-system.tar.gz --base-iso /path/base.iso
+
+# Poll the ID returned by the build.
+linux-desktop-mcp job-status JOB_ID
+```
+
+The job reports its stage, log, ISO path, SHA-256, and package manifest. These files are in the Linux user's state directory. When using the VM host setup, the build and artifacts are inside the Linux guest.
+
+### Verify the installation in a fresh VM
+
+Verification uses a new QEMU virtual disk and temporary installation answers. It boots the installed disk independently of the ISO, signs in with a disposable console account, and checks the selected packages and file checksums. For desktop builds it also checks that the display manager is running. The verification report and separate installer and boot logs are available through the job status.
+
+Allow an hour or more for a Linux Mint installation under QEMU software emulation.
+
+Use `--no-verify` to build first and `linux-desktop-mcp verify-image BUILD_JOB_ID` to run the test separately. This validates the installation in QEMU. Hardware and graphical sign-in compatibility can be checked on the intended machine.
 
 ## Tools
 
@@ -100,3 +151,7 @@ Wayland desktop tools need PipeWire and GStreamer with `gst-launch-1.0`, `pipewi
 | `key` | Press a key or chord such as `Enter`, `ctrl+alt+t`, or `super`. |
 | `type_text` | Type into the focused application. Newlines press Enter. Unicode support varies by keymap and application. |
 | `run_command` | Run Bash when available, or `/bin/sh`. Set `cwd` and a timeout as needed. The result includes the exit code, timeout and truncation flags, and up to 64 KiB each of stdout and stderr. `sudo=true` uses `sudo -n` and the machine's existing sudo policy. |
+| `export_system_profile` | Export the current APT and desktop profile as a reusable archive. |
+| `build_system_image` | Start a background installer ISO build from the current system or an exported profile. |
+| `verify_system_image` | Install a built image on a fresh test disk and verify the installed system. |
+| `system_job_status` | Read progress, logs, artifacts, and verification results by job ID. |
