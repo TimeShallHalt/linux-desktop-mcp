@@ -13,6 +13,7 @@ from pydantic import Field
 
 from . import commands
 from .desktop import Desktop
+from .session import share_desktop, use_shared_desktop
 
 
 @asynccontextmanager
@@ -99,11 +100,23 @@ async def diagnose():
 
 def main():
     parser = argparse.ArgumentParser(description="Local Linux desktop and shell tools over MCP stdio")
-    parser.add_argument("action", nargs="?", choices=["doctor"], help="report desktop and shell availability")
+    parser.add_argument(
+        "action", nargs="?", choices=["doctor", "share-desktop"],
+        help="check tool availability or register the current desktop for a VM host",
+    )
+    parser.add_argument("--vm", action="store_true", help="use the guest desktop registered with share-desktop")
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('linux-desktop-mcp')}")
     args = parser.parse_args()
     if sys.platform != "linux":
         parser.error("Linux Desktop MCP runs on Linux.")
+    try:
+        if args.action == "share-desktop":
+            print(f"Registered the current desktop in {share_desktop()}. Reconnect the host MCP client.")
+            return
+        if args.vm:
+            use_shared_desktop()
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     if args.action == "doctor":
         asyncio.run(diagnose())
     else:

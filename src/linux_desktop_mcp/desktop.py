@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from Xlib import XK
 
+from .session import desktop_backend
 from .wayland import WaylandDesktop
 from .x11 import X11Desktop
 
@@ -59,14 +60,9 @@ def check_point(x: int, y: int, width: int, height: int):
 class Desktop:
     def __init__(self):
         self.lock = asyncio.Lock()
-        session_type = os.environ.get("XDG_SESSION_TYPE")
-        if session_type == "wayland" or (session_type != "x11" and os.environ.get("WAYLAND_DISPLAY")):
-            self.backend = "wayland"
+        self.backend = desktop_backend(os.environ)
+        if self.backend == "wayland":
             self.wayland = WaylandDesktop()
-        elif os.environ.get("DISPLAY"):
-            self.backend = "x11"
-        else:
-            self.backend = "headless"
 
     async def status(self) -> dict:
         async with self.lock:
@@ -93,7 +89,7 @@ class Desktop:
                 else:
                     return {
                         **report, "status": "headless",
-                        "reason": "Start the MCP client from a graphical session to use desktop tools.",
+                        "reason": "Start the client from a graphical session, or run share-desktop in the VM and reconnect with --vm.",
                     }
             except Exception as exc:
                 return {**report, "status": "unavailable", "reason": str(exc) or type(exc).__name__}

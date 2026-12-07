@@ -4,7 +4,7 @@ Let an MCP client run shell commands, take screenshots, and use the keyboard and
 
 ## Install
 
-Run this on Linux as the user who will run the MCP client.
+Run this on the Linux system you want to control, using the account whose shell and desktop the agent will use. For a VM, run the installer inside the guest.
 
 ```sh
 curl -fsSL https://github.com/TimeShallHalt/linux-desktop-mcp/releases/latest/download/install.sh | sh
@@ -16,7 +16,9 @@ Use the same command to install a newer release. To uninstall the server, run `u
 
 ## Connect an MCP client
 
-For Codex on Linux, register the command with the path printed by the installer.
+### Setup 1 for an agent on Linux
+
+The agent launches `linux-desktop-mcp` directly on the same Linux system. Register it with Codex using the path printed by the installer.
 
 ```sh
 codex mcp add linux-desktop -- "$HOME/.local/bin/linux-desktop-mcp"
@@ -36,6 +38,49 @@ For clients that use an `mcpServers` JSON object, set `command` to the absolute 
 ```
 
 Launch the client from your graphical session for desktop tools. Run `~/.local/bin/linux-desktop-mcp doctor` to check session access. If the client filters environment variables, pass through `DISPLAY` and `XAUTHORITY` for X11, or `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`, `XDG_RUNTIME_DIR`, and `DBUS_SESSION_BUS_ADDRESS` for Wayland.
+
+### Setup 2 for an agent on the VM host
+
+The agent runs on the Windows, macOS, or Linux host. It launches the MCP server inside the guest over SSH.
+
+1. **In the Linux guest**, run the installer and enable the guest's SSH server. Set up key-based access from the host using the same guest account. Use the VM's private address or a loopback port forwarded to the guest's SSH port. [OpenSSH setup for Ubuntu and Mint](https://ubuntu.com/server/docs/how-to/security/openssh-server/)
+2. **In the VM's graphical terminal**, run the command below to enable screenshot and input tools for that desktop. Repeat after signing into a new graphical session, then reconnect the host client. Shell-only setups can skip this step.
+
+   ```sh
+   ~/.local/bin/linux-desktop-mcp share-desktop
+   ```
+
+3. **On the host**, verify SSH access and register the MCP server. Replace `your-user@vm-address` with your SSH destination or host alias. For a non-default SSH port, add `-p PORT` before the destination. `BatchMode=yes` requires the host key and authentication to be set up before the agent connects. [OpenSSH client options](https://man.openbsd.org/ssh_config#BatchMode)
+
+   ```sh
+   ssh -T -x -o BatchMode=yes your-user@vm-address '~/.local/bin/linux-desktop-mcp --vm doctor'
+   codex mcp add linux-vm -- ssh -T -x -o BatchMode=yes your-user@vm-address '~/.local/bin/linux-desktop-mcp --vm'
+   ```
+
+   On Windows, register from PowerShell and pass `ProgramData` so OpenSSH can start in a client that filters its environment.
+
+   ```powershell
+   codex mcp add linux-vm --env "ProgramData=$env:ProgramData" -- ssh -T -x -o BatchMode=yes your-user@vm-address '~/.local/bin/linux-desktop-mcp --vm'
+   ```
+
+   For an MCP client that uses an `mcpServers` JSON object, register `ssh` as the command.
+
+   ```json
+   {
+     "mcpServers": {
+       "linux-vm": {
+         "command": "ssh",
+         "args": ["-T", "-x", "-o", "BatchMode=yes", "your-user@vm-address", "~/.local/bin/linux-desktop-mcp --vm"]
+       }
+     }
+   }
+   ```
+
+   On Windows, add `"env": {"ProgramData": "C:\\ProgramData"}` to the `linux-vm` object, using the value of `$env:ProgramData` on your host.
+
+Use the guest path printed by the installer if it differs from the examples. If `doctor` reports `headless`, shell tools are ready and the guest still needs a registered desktop for screenshots and input. With Wayland, approve the monitor and input prompt in the VM window when the agent makes its first desktop call.
+
+## Desktop requirements
 
 | Session | Available tools |
 | --- | --- |
